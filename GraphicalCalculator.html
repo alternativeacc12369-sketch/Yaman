@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Advanced Graphing Calculator</title>
+<style>
+body { margin:0; font-family:Arial, sans-serif; display:flex; height:100vh; background:#111; color:white; }
+#controls { width:320px; background:#222; padding:10px; display:flex; flex-direction:column; gap:10px; overflow-y:auto; }
+#equations { flex:1; height:140px; resize:none; background:#333; color:white; border:none; padding:8px; border-radius:4px; font-size:14px; }
+button { padding:8px 12px; background:#0a84ff; border:none; color:white; border-radius:4px; cursor:pointer; font-size:14px; }
+#status { color:#0f0; margin-top:5px; font-size:13px; height:18px; }
+canvas { flex:1; display:block; background:black; }
+#coord { position:absolute; color:#ff0; font-size:14px; background:#0008; padding:2px 5px; border-radius:4px; pointer-events:none; transform:translate(-50%, -150%); }
+</style>
+</head>
+<body>
+<div id="controls">
+<textarea id="equations" placeholder="Type equations, one per line:
+f(x)=3x+8
+y=sin(x)
+g(t)=t^2+1
+y=2(x+1)^2"></textarea>
+<button id="addEq">Add Equation</button>
+<div id="status"></div>
+</div>
+<canvas id="canvas"></canvas>
+<div id="coord"></div>
+<script>
+const canvas=document.getElementById("canvas");
+const ctx=canvas.getContext("2d");
+const coordDiv=document.getElementById("coord");
+canvas.width=window.innerWidth-320;
+canvas.height=window.innerHeight;
+let offsetX=canvas.width/2,offsetY=canvas.height/2,scale=60;
+let hoverPoint=null;
+
+function clampScale(){if(scale<10)scale=10;if(scale>500)scale=500;}
+function resize(){canvas.width=window.innerWidth-320;canvas.height=window.innerHeight;draw();}
+window.addEventListener("resize",resize);
+
+function parseEquation(eq){try{eq=eq.toLowerCase().replace(/\s+/g,"");eq=eq.replace(/[a-z]+\(\w\)=/,'y=');eq=eq.replace(/(\d)([a-z])/g,'$1*$2');eq=eq.replace(/(\d)\(/g,'$1*(');eq=eq.replace(/pi/g,'Math.PI');eq=eq.replace(/\be\b/g,'Math.E');eq=eq.replace(/sin/g,'Math.sin');eq=eq.replace(/cos/g,'Math.cos');eq=eq.replace(/tan/g,'Math.tan');eq=eq.replace(/sqrt/g,'Math.sqrt');eq=eq.replace(/abs/g,'Math.abs');eq=eq.replace(/ln/g,'Math.log');eq=eq.replace(/log/g,'Math.log10');eq=eq.replace(/\^/g,'**');if(!eq.includes('='))return null;let[left,right]=eq.split('=');if(left!=='y')return null;document.getElementById('status').textContent='Equation valid!';return new Function('x','return '+right+';');}catch{document.getElementById('status').textContent='Invalid equation';return null;}}
+
+function worldToScreen(x,y){return[x*scale+offsetX, -y*scale+offsetY];}
+function screenToWorld(sx,sy){return[(sx-offsetX)/scale, -(sy-offsetY)/scale];}
+
+function drawGrid(){
+ ctx.clearRect(0,0,canvas.width,canvas.height);
+ ctx.strokeStyle='#333'; ctx.lineWidth=1;
+ let step=scale; if(scale<50)step=50; if(scale<20)step=20;
+ for(let x=offsetX%step;x<canvas.width;x+=step){ctx.beginPath();ctx.moveTo(x,0);ctx.lineTo(x,canvas.height);ctx.stroke();}
+ for(let y=offsetY%step;y<canvas.height;y+=step){ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(canvas.width,y);ctx.stroke();}
+ ctx.strokeStyle='#888'; ctx.lineWidth=2;
+ ctx.beginPath(); ctx.moveTo(offsetX,0); ctx.lineTo(offsetX,canvas.height);
+ ctx.moveTo(0,offsetY); ctx.lineTo(canvas.width,offsetY); ctx.stroke();
+ ctx.fillStyle='#888'; ctx.font='12px Arial';
+ for(let x=offsetX%step;x<canvas.width;x+=step){let wx=(x-offsetX)/scale; if(Math.abs(wx)>0.001) ctx.fillText(wx.toFixed(1), x+2, offsetY-2);}
+ for(let y=offsetY%step;y<canvas.height;y+=step){let wy=-(y-offsetY)/scale; if(Math.abs(wy)>0.001)ctx.fillText(wy.toFixed(1), offsetX+2, y-2);}
+}
+
+function drawFunc(fn,color){ctx.strokeStyle=color;ctx.lineWidth=2;ctx.beginPath();let first=true;for(let px=0;px<canvas.width;px+=1){let x=(px-offsetX)/scale;let y;try{y=fn(x);}catch{first=true;continue;}if(!isFinite(y)){first=true;continue;}let[sx,sy]=worldToScreen(x,y);if(first){ctx.moveTo(sx,sy);first=false;}else{ctx.lineTo(sx,sy);}}ctx.stroke();}
+
+function draw(){
+ drawGrid();
+ const eqs=document.getElementById('equations').value.split('\n').map(line=>line.replace(/^\d+:\s*/,'')).map(parseEquation).filter(e=>e);
+ const colors=['#0f0','#0ff','#f0f','#ff0','#f00','#00f'];
+ for(let i=0;i<eqs.length;i++){try{drawFunc(eqs[i],colors[i%colors.length]);}catch{}}
+ if(hoverPoint){ctx.beginPath();ctx.arc(hoverPoint.sx,hoverPoint.sy,5,0,Math.PI*2);ctx.fillStyle='white';ctx.fill();}
+}
+draw();setInterval(draw,50);
+
+canvas.addEventListener('wheel',e=>{let zoomFactor=e.deltaY<0?1.1:0.9;scale*=zoomFactor;clampScale();draw();});
+let dragging=false,lastX,lastY;
+canvas.addEventListener('mousedown',e=>{dragging=true;lastX=e.clientX;lastY=e.clientY;});
+canvas.addEventListener('mouseup',()=>dragging=false);
+canvas.addEventListener('mouseleave',()=>dragging=false);
+canvas.addEventListener('mousemove',e=>{
+ if(dragging){offsetX+=e.clientX-lastX;offsetY+=e.clientY-lastY;lastX=e.clientX;lastY=e.clientY;draw(); return;}
+ const eqs=document.getElementById('equations').value.split('\n').map(line=>line.replace(/^\d+:\s*/,'')).map(parseEquation).filter(e=>e);
+ let nearest=null,minDist=10;
+ eqs.forEach(fn=>{
+   let bestDist=Infinity; let bestPoint=null;
+   for(let px=0; px<canvas.width; px+=1){
+     let x=(px-offsetX)/scale;
+     let y; try{y=fn(x);}catch{continue;} if(!isFinite(y)) continue;
+     let [sx,sy]=worldToScreen(x,y);
+     let d=Math.hypot(sx-e.offsetX, sy-e.offsetY);
+     if(d<bestDist){bestDist=d;bestPoint={x:x, y:y, sx, sy};}
+   }
+   if(bestPoint && bestDist<minDist) nearest=bestPoint;
+ });
+ hoverPoint=nearest;
+ if(hoverPoint){coordDiv.style.left=(hoverPoint.sx)+'px';coordDiv.style.top=(hoverPoint.sy-15)+'px'; coordDiv.textContent='('+hoverPoint.x.toFixed(2)+', '+hoverPoint.y.toFixed(2)+')';}
+ else{coordDiv.textContent='';}
+});
+
+document.getElementById('addEq').addEventListener('click',()=>{const eqArea=document.getElementById('equations');eqArea.value+="\n";draw();});
+document.getElementById('equations').addEventListener('input',()=>{
+ const lines=document.getElementById('equations').value.split('\n');
+ const numbered=lines.map((l,i)=>l?`${i+1}: ${l.replace(/^\d+:\s*/,'')}`:l);
+ document.getElementById('equations').value=numbered.join('\n');
+ draw();
+});
+</script>
+</body>
+</html>
